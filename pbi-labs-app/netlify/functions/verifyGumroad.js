@@ -93,7 +93,19 @@ exports.handler = async function handler(event) {
             });
           }
           await saveLicense(supabase, { licenseKey, email, active: true });
+        } else if (gumroadData && !gumroadData.networkError) {
+          // Gumroad answered and rejected the key outright: deactivate instead
+          // of letting a refunded or cancelled license keep working for days.
+          await saveLicense(supabase, { licenseKey, email, active: false });
+          await supabase.from('device_seats').delete().eq('license_key', licenseKey);
+          return json(401, {
+            success: false,
+            code: 'INVALID_LICENSE',
+            error: 'That license is invalid or no longer active.'
+          });
         }
+        // networkError: keep the seat alive rather than lock out a paying
+        // customer during a temporary Gumroad outage.
       }
     } else {
       // 4. Activate Mode

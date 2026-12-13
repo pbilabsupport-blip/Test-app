@@ -66,11 +66,18 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+// HMAC keyed by a server-only secret. Never fall back to a constant:
+// without a pepper the hash could be brute-forced from a leaked database.
 function hashOtp(code, licenseKey) {
-  const pepper = env('OTP_PEPPER') || env('SUPABASE_SERVICE_ROLE_KEY') || 'pbi-labs-otp';
+  const pepper = env('OTP_PEPPER') || env('SUPABASE_SERVICE_ROLE_KEY');
+  if (!pepper) {
+    const error = new Error('Missing OTP_PEPPER for recovery-code hashing.');
+    error.code = 'MISSING_CONFIG';
+    throw error;
+  }
   return crypto
-    .createHash('sha256')
-    .update(`${pepper}:${String(licenseKey).trim()}:${String(code).trim()}`)
+    .createHmac('sha256', pepper)
+    .update(`${String(licenseKey).trim()}:${String(code).trim()}`)
     .digest('hex');
 }
 
@@ -80,9 +87,11 @@ function secretsMatch(a, b) {
   return crypto.timingSafeEqual(left, right);
 }
 
+// Fail closed: if the token is not configured, reject every ping so a
+// missing variable can never let a forged webhook activate licenses.
 function webhookAuthorized(event) {
   const secret = env('GUMROAD_WEBHOOK_TOKEN');
-  if (!secret) return true;
+  if (!secret) return false;
   const query = (event.queryStringParameters && event.queryStringParameters.token) || '';
   const header = (event.headers && (event.headers['x-webhook-token'] || event.headers['X-Webhook-Token'])) || '';
   const provided = String(query || header).trim();
